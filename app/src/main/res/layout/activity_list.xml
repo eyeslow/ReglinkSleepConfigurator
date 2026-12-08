@@ -5,6 +5,20 @@
         android:id="@+id/constraintLayout"
         android:layout_width="match_parent"
         android:layout_height="match_parent">
+
+    <TextView
+            android:id="@+id/listHint"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="16dp"
+            android:layout_marginTop="12dp"
+            android:layout_marginRight="16dp"
+            android:textSize="13sp"
+            android:text="Checked packages are allowed in this whitelist."
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+
     <ProgressBar
             android:id="@+id/progressBar"
             android:layout_width="wrap_content"
@@ -18,6 +32,7 @@
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent"
             style="?android:attr/progressBarStyle" />
+
     <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/listView"
             android:layout_width="match_parent"
@@ -26,8 +41,9 @@
             app:layout_constraintBottom_toTopOf="@+id/btnCancel"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintTop_toBottomOf="@+id/listHint"
             app:layout_constraintVertical_bias="0" />
+
     <Button
             android:id="@+id/btnCancel"
             android:visibility="invisible"
@@ -39,6 +55,7 @@
             android:text="Cancel"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent" />
+
     <Button
             android:id="@+id/btnNext"
             android:visibility="invisible"

@@ -1,42 +1,86 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.preference.PreferenceScreen
-    xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent">
-    <androidx.preference.PreferenceCategory android:title="Quick Boot Apps">
+        xmlns:android="http://schemas.android.com/apk/res/android"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+    <androidx.preference.PreferenceCategory android:title="Reglink whitelists">
         <androidx.preference.Preference
-            android:persistent="false"
-            android:title="Select apps"
-            android:selectable="true"
-            android:key="intentApps"
-            android:summary="Select apps to add/remove from quick boot">
+                android:persistent="false"
+                android:title="Select apps"
+                android:selectable="true"
+                android:key="intentApps"
+                android:summary="Set autostart, background and suspend/sleep entries">
             <intent
-                android:targetPackage="com.thf.sleepconfigurator"
-                android:targetClass="com.thf.sleepconfigurator.ListActivity">
-                <extra
-                    android:name="appDataList"
-                    android:value="apps" />
-            </intent>
+                    android:targetPackage="com.thf.sleepconfigurator"
+                    android:targetClass="com.thf.sleepconfigurator.ListActivity" />
+        </androidx.preference.Preference>
+
+        <androidx.preference.Preference
+                android:persistent="false"
+                android:title="Autostart file"
+                android:selectable="false"
+                android:key="statusAutorun"
+                android:summary="reglink_autorun_whitelist.txt" />
+
+        <androidx.preference.Preference
+                android:persistent="false"
+                android:title="Background file"
+                android:selectable="false"
+                android:key="statusBackground"
+                android:summary="reglink_background_app_whitelist.txt" />
+
+        <androidx.preference.Preference
+                android:persistent="false"
+                android:title="Suspend / sleep file"
+                android:selectable="false"
+                android:key="statusSuspend"
+                android:summary="suspend_kill_whitelist.txt" />
+    </androidx.preference.PreferenceCategory>
+
+    <androidx.preference.PreferenceCategory android:title="Write changes">
+        <androidx.preference.Preference
+                android:persistent="false"
+                android:title="Review / apply pending changes"
+                android:selectable="true"
+                android:key="intentApply"
+                android:summary="No pending changes">
+            <intent
+                    android:targetPackage="com.thf.sleepconfigurator"
+                    android:targetClass="com.thf.sleepconfigurator.ApplyActivity" />
+        </androidx.preference.Preference>
+
+        <androidx.preference.Preference
+                android:persistent="false"
+                android:title="Restore from backup"
+                android:selectable="true"
+                android:key="intentRestore"
+                android:summary="Restore a previous set of whitelist files">
+            <intent
+                    android:targetPackage="com.thf.sleepconfigurator"
+                    android:targetClass="com.thf.sleepconfigurator.RestoreActivity" />
         </androidx.preference.Preference>
     </androidx.preference.PreferenceCategory>
-    <androidx.preference.PreferenceCategory android:title="Restore From Backup">
+
+    <androidx.preference.PreferenceCategory android:title="Diagnostics">
         <androidx.preference.Preference
-            android:persistent="false"
-            android:title="Restore"
-            android:selectable="true"
-            android:key="intentRestore"
-            android:summary="Restore config file from backup">
+                android:persistent="false"
+                android:title="Root / system diagnostics"
+                android:selectable="true"
+                android:key="intentDiagnostics"
+                android:summary="UID, SELinux, /system mount, su paths, properties, whitelist status, write test">
             <intent
-                android:targetPackage="com.thf.sleepconfigurator"
-                android:targetClass="com.thf.sleepconfigurator.RestoreActivity" />
+                    android:targetPackage="com.thf.sleepconfigurator"
+                    android:targetClass="com.thf.sleepconfigurator.DiagnosticsActivity" />
         </androidx.preference.Preference>
     </androidx.preference.PreferenceCategory>
+
     <androidx.preference.PreferenceCategory android:title="About">
         <androidx.preference.Preference
-            android:persistent="false"
-            android:title="JunsunSleepConfigurator"
-            android:selectable="false"
-            android:key="prefAbout"
-            android:summary="version vx" />
+                android:persistent="false"
+                android:title="Reglink Sleep Configurator"
+                android:selectable="false"
+                android:key="prefAbout"
+                android:summary="version" />
     </androidx.preference.PreferenceCategory>
 </androidx.preference.PreferenceScreen>
