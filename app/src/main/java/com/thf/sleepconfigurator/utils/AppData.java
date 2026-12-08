@@ -170,6 +170,10 @@ public class AppData {
         this.selected = z;
     }
 
+    public boolean isSelected() {
+        return this.selected;
+    }
+
     public String getKey() {
         if (getCategory().equals("app")) {
             return getPackageName();

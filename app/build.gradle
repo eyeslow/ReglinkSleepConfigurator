@@ -10,8 +10,8 @@ android {
         applicationId "com.thf.sleepconfigurator"
         minSdk 21
         targetSdk 30
-        versionCode 145
-        versionName "1.4.5alpha"
+        versionCode 200
+        versionName "2.0"
     }
 
     buildTypes {
@@ -35,6 +35,5 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.4.2'
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
     implementation 'com.google.android.material:material:1.6.1'
-    implementation 'com.google.code.gson:gson:2.9.0'
     implementation 'androidx.preference:preference:1.2.0'
 }

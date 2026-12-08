@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat;
 import com.thf.sleepconfigurator.R;
 
 import java.util.List;
+import java.util.Locale;
 
 /* loaded from: classes.dex */
 public class CustomArrayAdapter extends ArrayAdapter<String> {
@@ -27,11 +28,17 @@ public class CustomArrayAdapter extends ArrayAdapter<String> {
     
     @Override // android.widget.ArrayAdapter, android.widget.Adapter
     public View getView(int i, View view, ViewGroup viewGroup) {
-        View inflate = ((LayoutInflater) this.context.getSystemService("layout_inflater")).inflate(R.layout.log_listview, (ViewGroup) null);
+        View inflate = LayoutInflater.from(this.context)
+                .inflate(R.layout.log_listview, viewGroup, false);
         String str = this.valuesList.get(i);
 
         ((TextView) inflate.findViewById(R.id.text)).setText(str);
-        if (this.currentPosition == i || str.toLowerCase().contains("error")) {
+        String lower = str.toLowerCase(Locale.ROOT);
+        if (this.currentPosition == i
+                || lower.contains("error")
+                || lower.contains("failed")
+                || lower.contains("warning")
+                || lower.contains("missing")) {
             inflate.setBackgroundColor(ContextCompat.getColor(this.context, R.color.colorAccent));
         }
         
@@ -52,5 +59,9 @@ public class CustomArrayAdapter extends ArrayAdapter<String> {
             return null;
         }
         return this.valuesList.get(i);
+    }
+
+    public int getCurrentPosition() {
+        return this.currentPosition;
     }
 }

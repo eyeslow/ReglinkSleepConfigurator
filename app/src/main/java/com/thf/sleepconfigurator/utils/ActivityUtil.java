@@ -67,7 +67,7 @@ public class ActivityUtil {
                                     if (name == null) name = installedApp.packageName;
 
                                     appData.setName(name);
-                                    appData.setCategory("installedApplication");
+                                    appData.setCategory("app");
                                     try {
                                         String[] strArr =
                                                 packageManager.getPackageInfo(

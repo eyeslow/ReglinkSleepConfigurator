@@ -9,110 +9,136 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.widget.Toast;
+
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceFragmentCompat;
 import androidx.recyclerview.widget.ItemTouchHelper;
-import com.thf.sleepconfigurator.utils.AppData;
-import com.thf.sleepconfigurator.utils.FileUtil;
-import com.thf.sleepconfigurator.utils.SimpleDialog;
-import java.util.List;
-import java.util.stream.Collectors;
-import com.thf.sleepconfigurator.R;
 
-/* loaded from: classes.dex */
+import com.thf.sleepconfigurator.utils.RootShell;
+import com.thf.sleepconfigurator.utils.SimpleDialog;
+import com.thf.sleepconfigurator.utils.WhitelistManager;
+import com.thf.sleepconfigurator.utils.WhitelistType;
+
+import java.io.File;
+
 public class MainActivity extends AppCompatActivity {
+
     private static Activity activity;
     private static Context context;
     private static PrefFragment settingsFragment;
-    private static SleepConfiguratorApp sleepConfiguratorApp;
 
-    /* loaded from: classes.dex */
     public static class PrefFragment extends PreferenceFragmentCompat
             implements SharedPreferences.OnSharedPreferenceChangeListener {
-        @Override // android.content.SharedPreferences.OnSharedPreferenceChangeListener
-        public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String str) {}
 
-        @Override // androidx.fragment.app.Fragment
+        @Override
+        public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String str) {
+        }
+
+        @Override
         public void onResume() {
             super.onResume();
-            getPreferenceScreen()
-                    .getSharedPreferences()
+            getPreferenceScreen().getSharedPreferences()
                     .registerOnSharedPreferenceChangeListener(this);
-            List<AppData> packagesSelectedByUser = FileUtil.getPackagesSelectedByUser();
-            // List list = (List)
-            // packagesSelectedByUser.stream().filter(MainActivity$PrefFragment$$ExternalSyntheticLambda0.INSTANCE).collect(Collectors.toList());
-            // List list2 = (List)
-            // packagesSelectedByUser.stream().filter(MainActivity$PrefFragment$$ExternalSyntheticLambda1.INSTANCE).collect(Collectors.toList());
+            updateSummaries();
         }
 
-        /* JADX INFO: Access modifiers changed from: package-private */
-        public static /* synthetic */ boolean lambda$onResume$0(AppData appData) {
-            return (appData.getListColor() == null
-                            || appData.getInFile()
-                            || AppData.LIST_COLOR_REMOVE.equals(appData.getListColor()))
-                    ? false
-                    : true;
-        }
-
-        /* JADX INFO: Access modifiers changed from: package-private */
-        public static /* synthetic */ boolean lambda$onResume$1(AppData appData) {
-            return AppData.LIST_COLOR_REMOVE.equals(appData.getListColor()) && !appData.getInFile();
-        }
-
-        @Override // androidx.fragment.app.Fragment
+        @Override
         public void onPause() {
             super.onPause();
-            getPreferenceScreen()
-                    .getSharedPreferences()
+            getPreferenceScreen().getSharedPreferences()
                     .unregisterOnSharedPreferenceChangeListener(this);
         }
 
-        @Override // androidx.preference.PreferenceFragmentCompat
+        @Override
         public void onCreatePreferences(Bundle bundle, String str) {
             getPreferenceManager().setSharedPreferencesName("USERDATA");
             setPreferencesFromResource(R.xml.preferences, str);
-            try {
-                PackageInfo pInfo =
-                        context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
-                findPreference("prefAbout")
-                        .setSummary(
-                                "version "
-                                        + pInfo.versionName
-                                        + "\n\nManufacturer: "
-                                        + android.os.Build.MANUFACTURER
-                                        + "\nProduct: "
-                                        + android.os.Build.PRODUCT
-                                        + "\nDevice: "
-                                        + android.os.Build.DEVICE
-                                        + "\nBoard: "
-                                        + android.os.Build.BOARD);
-            } catch (Exception ignore) {
+            updateSummaries();
+        }
+
+        private void updateSummaries() {
+            setWhitelistSummary("statusAutorun", WhitelistType.AUTORUN);
+            setWhitelistSummary("statusBackground", WhitelistType.BACKGROUND);
+            setWhitelistSummary("statusSuspend", WhitelistType.SUSPEND);
+
+            Preference about = findPreference("prefAbout");
+            if (about != null) {
+                String version = "?";
+                try {
+                    PackageInfo info = context.getPackageManager()
+                            .getPackageInfo(context.getPackageName(), 0);
+                    version = info.versionName;
+                } catch (Exception ignored) {
+                }
+                about.setSummary("version " + version
+                        + "\n\nDevice: " + Build.DEVICE
+                        + "\nBoard: " + Build.BOARD
+                        + "\nAndroid: " + Build.VERSION.RELEASE
+                        + "\nRoot shell: " + (RootShell.isDirectRoot()
+                        ? "app is root" : "su will be requested when writing")
+                        + "\n\nWhitelist directory: "
+                        + (WhitelistManager.isDebug()
+                        ? WhitelistManager.getDebugDir().getAbsolutePath()
+                        : WhitelistManager.SYSTEM_ETC));
             }
+
+            Preference apply = findPreference("intentApply");
+            if (apply != null) {
+                apply.setSummary(WhitelistManager.hasPendingChanges()
+                        ? "Pending changes are waiting to be written"
+                        : "No pending changes");
+            }
+
+            Preference diagnostics = findPreference("intentDiagnostics");
+            if (diagnostics != null) {
+                diagnostics.setSummary(RootShell.isDirectRoot()
+                        ? "App process runs as root. Open for UID/SELinux/mount/write test."
+                        : "App is not root; the write step uses the existing su shell. Open for diagnostics.");
+            }
+        }
+
+        private void setWhitelistSummary(String key, WhitelistType type) {
+            Preference pref = findPreference(key);
+            if (pref == null) {
+                return;
+            }
+            File file = WhitelistManager.getTargetFile(type);
+            if (!file.exists()) {
+                pref.setSummary("MISSING: " + file.getAbsolutePath());
+                return;
+            }
+            String state;
+            try {
+                WhitelistManager.Snapshot snapshot = WhitelistManager.readSnapshot(type);
+                state = snapshot.factoryEntries.size() + " factory entries, "
+                        + snapshot.managedEntries.size() + " managed entries";
+            } catch (Exception ex) {
+                state = "unreadable: " + ex.getMessage();
+            }
+            pref.setSummary(file.getAbsolutePath() + "\n" + state);
         }
     }
 
     protected boolean shouldAskPermissions() {
-        return Build.VERSION.SDK_INT > 22;
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.M;
     }
 
+    @android.annotation.TargetApi(Build.VERSION_CODES.M)
     protected void askPermissions() {
         requestPermissions(
-                new String[] {
-                    "android.permission.WRITE_EXTERNAL_STORAGE",
-                    "android.permission.READ_EXTERNAL_STORAGE"
+                new String[]{
+                        "android.permission.WRITE_EXTERNAL_STORAGE",
+                        "android.permission.READ_EXTERNAL_STORAGE"
                 },
                 ItemTouchHelper.Callback.DEFAULT_DRAG_ANIMATION_DURATION);
     }
 
-    /* JADX INFO: Access modifiers changed from: protected */
-    @Override // androidx.fragment.app.FragmentActivity, androidx.activity.ComponentActivity,
-              // androidx.core.app.ComponentActivity, android.app.Activity
-    public void onCreate(Bundle bundle) {
+    @Override
+    protected void onCreate(Bundle bundle) {
         super.onCreate(bundle);
         context = getApplicationContext();
-        sleepConfiguratorApp = SleepConfiguratorApp.getInstance();
         activity = this;
         setContentView(R.layout.activity_main);
         if (shouldAskPermissions()) {
@@ -125,36 +151,35 @@ public class MainActivity extends AppCompatActivity {
                 .commit();
         if (SleepConfiguratorApp.DEBUG) {
             new SimpleDialog(
-                            activity,
-                            "App in debug mode",
-                            "App is running in debug mode. No changes to config file will be made. Please ask the developer to provide the productive version."
-                            )
+                    activity,
+                    "Debug mode",
+                    "The app is running in debug mode. It edits private copies in "
+                            + WhitelistManager.getDebugDir().getAbsolutePath()
+                            + " and will not touch /system/etc.")
                     .show();
         }
     }
 
-    @Override // androidx.fragment.app.FragmentActivity, androidx.activity.ComponentActivity,
-              // android.app.Activity
+    @Override
     public void onRequestPermissionsResult(int i, String[] strArr, int[] iArr) {
         super.onRequestPermissionsResult(i, strArr, iArr);
         if (iArr.length <= 0 || iArr[0] != 0) {
-            if (ActivityCompat.shouldShowRequestPermissionRationale(this, strArr[0])) {
-                Toast.makeText(
-                                context,
-                                "Go to Settings and Grant the permission to use this feature.",
-                                0)
-                        .show();
+            if (strArr.length > 0
+                    && ActivityCompat.shouldShowRequestPermissionRationale(this, strArr[0])) {
+                Toast.makeText(context,
+                        "Go to Settings and grant storage permission to use backups.",
+                        Toast.LENGTH_LONG).show();
                 Intent intent = new Intent();
                 intent.setAction("android.settings.APPLICATION_DETAILS_SETTINGS");
                 intent.addCategory("android.intent.category.DEFAULT");
                 intent.setData(Uri.parse("package:" + context.getPackageName()));
-                intent.addFlags(268435456);
-                intent.addFlags(1073741824);
-                intent.addFlags(8388608);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY);
                 context.startActivity(intent);
                 return;
             }
-            Toast.makeText(context, "Permission Denied", 0).show();
+            Toast.makeText(context, "Permission denied", Toast.LENGTH_SHORT).show();
         }
     }
 }
