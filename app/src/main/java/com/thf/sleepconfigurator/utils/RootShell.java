@@ -3,24 +3,20 @@ package com.thf.sleepconfigurator.utils;
 import android.os.Process;
 
 import java.io.BufferedReader;
-import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
- * Small command runner for the privileged part of the app.
+ * Runs the small privileged shell scripts used by the writer.
  *
- * <p>The app does not ship or manage a su implementation. If the app process is
- * already root it runs {@code sh -c}. Otherwise it asks the device's existing
- * root shell for exactly one script run. No custom su password or "su manager"
- * library is used.</p>
+ * <p>The app does not invoke {@code su}. It tries the direct {@code sh -c}
+ * route first. If that process does not have write/remount permission, it uses
+ * the head unit's local ADB daemon on port 5555 (loopback or any local IPv4
+ * address), which is open by default on these Reglink units.</p>
  */
 public final class RootShell {
 
-    private static final Pattern RC_PATTERN = Pattern.compile("__RC:(-?\\d+)");
     private static final long TIMEOUT_MS = 120000L;
 
     private RootShell() {
@@ -29,10 +25,16 @@ public final class RootShell {
     public static final class Result {
         private final int exitCode;
         private final String output;
+        private final String transport;
 
-        Result(int exitCode, String output) {
+        public Result(int exitCode, String output) {
+            this(exitCode, output, "unknown");
+        }
+
+        public Result(int exitCode, String output, String transport) {
             this.exitCode = exitCode;
             this.output = output == null ? "" : output;
+            this.transport = transport == null ? "unknown" : transport;
         }
 
         public int getExitCode() {
@@ -41,6 +43,10 @@ public final class RootShell {
 
         public String getOutput() {
             return output;
+        }
+
+        public String getTransport() {
+            return transport;
         }
 
         public boolean isSuccess() {
@@ -53,20 +59,52 @@ public final class RootShell {
     }
 
     /**
-     * Runs a complete shell script. Keep the script small and self-contained.
+     * Runs a complete shell script through the first transport that succeeds:
+     * direct {@code sh -c}, then local ADB on port 5555. No su is invoked.
      */
     public static Result runScript(String script) throws IOException, InterruptedException {
         if (script == null || script.trim().isEmpty()) {
             throw new IllegalArgumentException("script is empty");
         }
 
-        if (isDirectRoot()) {
-            return runCommand(new String[]{"sh", "-c", script});
+        Result direct;
+        try {
+            direct = runCommand(new String[]{"sh", "-c", script});
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            direct = new Result(1, "direct sh interrupted: " + ex.getMessage(),
+                    "direct sh -c");
+        } catch (IOException ex) {
+            direct = new Result(1, "direct sh failed: " + ex.getMessage(),
+                    "direct sh -c");
+        }
+        if (direct.isSuccess()) {
+            return direct;
         }
 
-        // One interactive su session. This avoids su -c portability problems and
-        // does not ask for root twice if the user denies the first prompt.
-        return runInteractiveSu(script);
+        RootShell.Result adb = null;
+        IOException adbError = null;
+        try {
+            adb = AdbShellClient.runScript(script);
+        } catch (IOException ex) {
+            adbError = ex;
+        }
+        if (adb != null && adb.isSuccess()) {
+            return adb;
+        }
+
+        StringBuilder combined = new StringBuilder();
+        combined.append("Direct sh -c:\n");
+        combined.append(direct.getOutput().trim());
+        combined.append("\n\n");
+        if (adb != null) {
+            combined.append("Local ADB 5555:\n");
+            combined.append(adb.getOutput().trim());
+        } else {
+            combined.append("Local ADB 5555: ");
+            combined.append(adbError != null ? adbError.getMessage() : "not available");
+        }
+        return new Result(1, combined.toString(), "direct sh + local ADB");
     }
 
     private static Result runCommand(String[] command) throws IOException, InterruptedException {
@@ -86,48 +124,7 @@ public final class RootShell {
             reader.close();
 
             int exitCode = process.waitFor();
-            return new Result(exitCode, output.toString());
-        } finally {
-            watchdog.interrupt();
-            process.destroy();
-        }
-    }
-
-    private static Result runInteractiveSu(String script) throws IOException, InterruptedException {
-        ProcessBuilder builder = new ProcessBuilder("su");
-        builder.redirectErrorStream(true);
-        java.lang.Process process = builder.start();
-        Thread watchdog = startTimeoutWatchdog(process);
-        StringBuilder output = new StringBuilder();
-
-        try {
-            DataOutputStream out = new DataOutputStream(process.getOutputStream());
-            out.write((script + "\necho __RC:$?\nexit\n").getBytes(StandardCharsets.UTF_8));
-            out.flush();
-
-            BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
-            String line;
-            int parsedExit = 1;
-            while ((line = reader.readLine()) != null) {
-                output.append(line).append('\n');
-                Matcher matcher = RC_PATTERN.matcher(line);
-                if (matcher.find()) {
-                    try {
-                        parsedExit = Integer.parseInt(matcher.group(1));
-                    } catch (NumberFormatException ignored) {
-                        parsedExit = 1;
-                    }
-                }
-            }
-            reader.close();
-            out.close();
-
-            int processExit = process.waitFor();
-            if (processExit != 0 && parsedExit == 0) {
-                parsedExit = processExit;
-            }
-            return new Result(parsedExit, output.toString());
+            return new Result(exitCode, output.toString(), "direct sh -c");
         } finally {
             watchdog.interrupt();
             process.destroy();

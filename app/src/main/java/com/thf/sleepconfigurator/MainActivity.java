@@ -16,7 +16,6 @@ import androidx.preference.Preference;
 import androidx.preference.PreferenceFragmentCompat;
 import androidx.recyclerview.widget.ItemTouchHelper;
 
-import com.thf.sleepconfigurator.utils.RootShell;
 import com.thf.sleepconfigurator.utils.SimpleDialog;
 import com.thf.sleepconfigurator.utils.WhitelistManager;
 import com.thf.sleepconfigurator.utils.WhitelistType;
@@ -76,8 +75,8 @@ public class MainActivity extends AppCompatActivity {
                         + "\n\nDevice: " + Build.DEVICE
                         + "\nBoard: " + Build.BOARD
                         + "\nAndroid: " + Build.VERSION.RELEASE
-                        + "\nRoot shell: " + (RootShell.isDirectRoot()
-                        ? "app is root" : "su will be requested when writing")
+                        + "\nShell: direct sh -c, then local ADB :5555 (no su)"
+                        + "\nProcess UID: " + android.os.Process.myUid()
                         + "\n\nWhitelist directory: "
                         + (WhitelistManager.isDebug()
                         ? WhitelistManager.getDebugDir().getAbsolutePath()
@@ -93,9 +92,8 @@ public class MainActivity extends AppCompatActivity {
 
             Preference diagnostics = findPreference("intentDiagnostics");
             if (diagnostics != null) {
-                diagnostics.setSummary(RootShell.isDirectRoot()
-                        ? "App process runs as root. Open for UID/SELinux/mount/write test."
-                        : "App is not root; the write step uses the existing su shell. Open for diagnostics.");
+                diagnostics.setSummary("Check direct root, local ADB :5555, "
+                        + "UID/SELinux/mount and the /system write test.");
             }
         }
 
