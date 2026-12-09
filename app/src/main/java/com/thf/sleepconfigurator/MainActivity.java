@@ -90,6 +90,13 @@ public class MainActivity extends AppCompatActivity {
                         : "No pending changes");
             }
 
+            Preference patterns = findPreference("intentPatterns");
+            if (patterns != null) {
+                int count = WhitelistManager.getFactoryPatternCount();
+                patterns.setSummary(count + " factory wildcard rule(s). "
+                        + "Expand rules such as com.tencent.* here.");
+            }
+
             Preference diagnostics = findPreference("intentDiagnostics");
             if (diagnostics != null) {
                 diagnostics.setSummary("Check direct root, local ADB :5555, "

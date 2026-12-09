@@ -10,11 +10,29 @@
                 android:title="Select apps"
                 android:selectable="true"
                 android:key="intentApps"
-                android:summary="Set autostart, background and suspend/sleep entries">
+                android:summary="Set autostart, background and suspend/sleep entries. Advanced mode can edit exact factory lines.">
             <intent
                     android:targetPackage="com.thf.sleepconfigurator"
                     android:targetClass="com.thf.sleepconfigurator.ListActivity" />
         </androidx.preference.Preference>
+
+        <androidx.preference.Preference
+                android:persistent="false"
+                android:title="Factory wildcard patterns"
+                android:selectable="true"
+                android:key="intentPatterns"
+                android:summary="Inspect / expand com.tencent.* style factory rules">
+            <intent
+                    android:targetPackage="com.thf.sleepconfigurator"
+                    android:targetClass="com.thf.sleepconfigurator.FactoryPatternActivity" />
+        </androidx.preference.Preference>
+
+        <androidx.preference.SwitchPreferenceCompat
+                android:persistent="true"
+                android:defaultValue="false"
+                android:title="Advanced: edit exact factory entries"
+                android:key="advanced_factory_editing"
+                android:summary="Allow exact factory/system lines to be removed. Wildcards still require expansion." />
 
         <androidx.preference.Preference
                 android:persistent="false"
@@ -68,7 +86,7 @@
                 android:title="Root / system diagnostics"
                 android:selectable="true"
                 android:key="intentDiagnostics"
-                android:summary="UID, SELinux, /system mount, su paths, properties, whitelist status, write test">
+                android:summary="UID, SELinux, local ADB, /system mount, properties, whitelist status, write test">
             <intent
                     android:targetPackage="com.thf.sleepconfigurator"
                     android:targetClass="com.thf.sleepconfigurator.DiagnosticsActivity" />

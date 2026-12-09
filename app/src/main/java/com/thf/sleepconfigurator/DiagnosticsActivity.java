@@ -238,7 +238,17 @@ public class DiagnosticsActivity extends AppCompatActivity implements View.OnCli
                         blanks++;
                     }
                 }
+                int exactFactory = 0;
+                int wildcardFactory = 0;
+                for (WhitelistManager.FactoryEntry entry : snapshot.factoryLines) {
+                    if (entry.wildcard) {
+                        wildcardFactory++;
+                    } else {
+                        exactFactory++;
+                    }
+                }
                 out.add("  factory entries=" + snapshot.factoryEntries.size()
+                        + " (exact=" + exactFactory + ", wildcard=" + wildcardFactory + ")"
                         + ", managed entries=" + snapshot.managedEntries.size()
                         + ", marker block=" + snapshot.hasMarkerBlock()
                         + ", blank lines=" + blanks);

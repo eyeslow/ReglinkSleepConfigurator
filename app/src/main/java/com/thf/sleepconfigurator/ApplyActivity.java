@@ -90,14 +90,24 @@ public class ApplyActivity extends AppCompatActivity implements View.OnClickList
                             }
                         },
                         "Apply changes?",
-                        "The app will back up the current three whitelist files, "
-                                + "remount /system read-write, write the new entries, "
-                                + "and remount /system read-only again.")
+                        buildConfirmationMessage())
                         .show();
                 return;
             default:
                 return;
         }
+    }
+
+    private String buildConfirmationMessage() {
+        String message = "The app will back up the current three whitelist files, "
+                + "remount /system read-write, write the new entries, "
+                + "and remount /system read-only again.";
+        if (WhitelistManager.hasFactoryChanges()) {
+            message += "\n\nWARNING: This operation also modifies factory/default "
+                    + "whitelist entries or expands wildcard rules. Review the change "
+                    + "list above before continuing.";
+        }
+        return message;
     }
 
     private void applyChanges() {

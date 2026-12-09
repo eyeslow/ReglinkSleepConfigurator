@@ -43,5 +43,8 @@
         <activity
             android:theme="@style/Theme.MyApplication"
             android:name="com.thf.sleepconfigurator.DiagnosticsActivity" />
+        <activity
+            android:theme="@style/Theme.MyApplication"
+            android:name="com.thf.sleepconfigurator.FactoryPatternActivity" />
     </application>
 </manifest>

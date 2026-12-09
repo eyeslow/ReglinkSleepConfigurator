@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.view.LayoutInflater;
+import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
@@ -35,6 +36,7 @@ import java.util.List;
 public class ListActivity extends AppCompatActivity implements View.OnClickListener {
 
     private static MyAdapter adapter;
+    private static final int MENU_FACTORY_PATTERNS = 1001;
 
     private Button btnCancel;
     private Button btnNext;
@@ -63,8 +65,8 @@ public class ListActivity extends AppCompatActivity implements View.OnClickListe
         this.btnCancel.setOnClickListener(this);
         this.btnNext.setOnClickListener(this);
 
-        this.listHint.setText("Auto = autostart, Bg = background, Sleep = survive suspend. "
-                + "Factory entries are checked, locked, and never modified.");
+        applyFactoryEditingSetting();
+        updateHint();
 
         this.recyclerView.setHasFixedSize(true);
         this.recyclerView.setItemAnimator(new DefaultItemAnimator());
@@ -92,12 +94,29 @@ public class ListActivity extends AppCompatActivity implements View.OnClickListe
     @Override
     protected void onResume() {
         super.onResume();
+        applyFactoryEditingSetting();
+        updateHint();
         // The user may return here after applying a change. Reload the files so
         // the checkboxes reflect what is actually on disk.
         if (adapter != null && !appList.isEmpty()) {
             loadSnapshots(false);
             adapter.notifyDataSetChanged();
         }
+    }
+
+    private void applyFactoryEditingSetting() {
+        boolean enabled = getSharedPreferences("USERDATA", 0)
+                .getBoolean("advanced_factory_editing", false);
+        WhitelistManager.setFactoryEditingEnabled(enabled);
+    }
+
+    private void updateHint() {
+        String hint = "Auto = autostart, Bg = background, Sleep = survive suspend. "
+                + "Factory rules stay locked until expanded in Factory patterns.";
+        if (WhitelistManager.isFactoryEditingEnabled()) {
+            hint += " Advanced mode: exact factory lines can be removed.";
+        }
+        listHint.setText(hint);
     }
 
     private void loadSnapshots(boolean showDialog) {
@@ -142,10 +161,20 @@ public class ListActivity extends AppCompatActivity implements View.OnClickListe
     }
 
     @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        menu.add(0, MENU_FACTORY_PATTERNS, 0, "Factory patterns");
+        return true;
+    }
+
+    @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         if (item.getItemId() == android.R.id.home) {
             WhitelistManager.clearPendingChanges();
             finish();
+            return true;
+        }
+        if (item.getItemId() == MENU_FACTORY_PATTERNS) {
+            startActivity(new Intent(this, FactoryPatternActivity.class));
             return true;
         }
         return super.onOptionsItemSelected(item);
@@ -191,7 +220,6 @@ public class ListActivity extends AppCompatActivity implements View.OnClickListe
             final String packageName = app.getPackageName();
 
             holder.name.setText(app.getName());
-            holder.packageName.setText(packageName);
             Drawable icon = app.getIcon(context);
             if (icon != null) {
                 holder.logo.setImageDrawable(icon);
@@ -200,6 +228,23 @@ public class ListActivity extends AppCompatActivity implements View.OnClickListe
             bindToggle(holder, holder.cbAuto, WhitelistType.AUTORUN, packageName);
             bindToggle(holder, holder.cbBackground, WhitelistType.BACKGROUND, packageName);
             bindToggle(holder, holder.cbSleep, WhitelistType.SUSPEND, packageName);
+
+            String label = packageName;
+            for (WhitelistType type : WhitelistType.values()) {
+                WhitelistManager.Snapshot snapshot = snapshots.get(type);
+                if (snapshot == null) {
+                    continue;
+                }
+                if (WhitelistManager.isFactoryPatternCovered(type, packageName, snapshot)) {
+                    label = packageName + "   [factory rule]";
+                    break;
+                }
+                if (WhitelistManager.isFactoryExactEntry(type, packageName, snapshot)) {
+                    label = packageName + (WhitelistManager.isFactoryEditingEnabled()
+                            ? "   [factory - editable]" : "   [factory]");
+                }
+            }
+            holder.packageName.setText(label);
 
             boolean changed = false;
             for (WhitelistType type : WhitelistType.values()) {
@@ -225,15 +270,26 @@ public class ListActivity extends AppCompatActivity implements View.OnClickListe
                 return;
             }
 
-            final boolean factory = WhitelistManager.isFactoryAllowed(
+            final boolean factoryPattern = WhitelistManager.isFactoryPatternCovered(
                     type, packageName, snapshot);
+            final boolean factoryExact = WhitelistManager.isFactoryExactEntry(
+                    type, packageName, snapshot);
+            final boolean editable = !factoryPattern
+                    && (!factoryExact || WhitelistManager.isFactoryEditingEnabled());
+
             checkBox.setChecked(WhitelistManager.isSelected(type, packageName, snapshot));
-            checkBox.setEnabled(!factory);
+            checkBox.setEnabled(editable);
 
             checkBox.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
                 @Override
                 public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                    WhitelistManager.setPending(type, packageName, isChecked, snapshot);
+                    boolean changed = WhitelistManager.setPending(
+                            type, packageName, isChecked, snapshot);
+                    if (factoryExact && changed) {
+                        Toast.makeText(context,
+                                "Factory entry removal pending; review it in Apply",
+                                Toast.LENGTH_LONG).show();
+                    }
                     int positionNow = holder.getAdapterPosition();
                     if (positionNow != RecyclerView.NO_POSITION) {
                         notifyItemChanged(positionNow);

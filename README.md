@@ -37,8 +37,10 @@ Each file is one package name per line. The formats differ in detail:
   `com.tencent.*`.
 - `suspend_kill_whitelist.txt` uses exact or prefix matching; it does **not**
   support `*`.
-- Existing lines outside the app's marker block are treated as factory/default
-  entries and are never modified.
+- Existing lines outside the app's marker block are factory/default entries.
+  Exact lines can be edited only when **Advanced: edit exact factory entries**
+  is enabled. Wildcard/prefix rules stay locked until they are explicitly
+  expanded from **Factory wildcard patterns**.
 
 ## Safe write flow
 
@@ -70,7 +72,7 @@ boot, usually without an ADB key.
 
 ## Managed block
 
-The app only edits the block between:
+In normal mode, the app only edits the block between:
 
 ```text
 # >>> ReglinkSleepConfigurator >>>
@@ -78,17 +80,46 @@ com.example.app
 # <<< ReglinkSleepConfigurator <<<
 ```
 
-Everything outside that block is preserved (apart from line-ending
-normalisation and removal of blank lines when the file is rewritten). Blank
-lines are deliberately removed: the suspend reader does not skip them, and an
-empty whitelist entry would match every package through `startsWith("")`.
+Outside advanced factory edits, everything outside the app block is preserved
+(apart from line-ending normalisation and removal of blank lines when the file
+is rewritten). Advanced mode may remove selected exact factory lines, and
+expanding a wildcard replaces that rule with explicit entries. Blank lines are
+deliberately removed: the suspend reader does not skip them, and an empty
+whitelist entry would match every package through `startsWith("")`.
 Reglink's `suspend_kill_whitelist` reader ignores `#` lines. The autorun reader
 does not skip comments, but a `#` line can never match a package name, so the
 markers are harmless.
 
 If you previously added lines manually with `echo ... >> file`, the app treats
-them as factory entries and will not remove them. To manage them from the app,
-move them inside the marker block once, or remove those lines first.
+them as factory entries. An exact line can be removed with advanced mode; a
+line covered by a wildcard rule must first have that rule expanded.
+
+## Factory entries and wildcards
+
+The three files contain two kinds of pre-selected entries:
+
+- **Exact factory lines**, e.g. `com.example.systemapp`
+- **Wildcard/prefix rules**, e.g. `com.tencent.*`
+
+An exact factory line can be toggled off when advanced mode is enabled. This
+physically removes that line when the change is applied. A backup is created
+first, and the apply screen warns that factory/default entries are being
+modified.
+
+A package covered by a wildcard rule cannot be removed individually while the
+wildcard remains, because the firmware would still match it. The **Factory
+wildcard patterns** screen handles these rules explicitly:
+
+- It shows each wildcard, the file it belongs to, and the currently installed
+  apps it covers.
+- **Expand selected** removes the wildcard and writes explicit entries for the
+  installed apps it currently covers.
+- After expansion, those apps become individually editable in **Select apps**.
+- Expanding warns that future apps matching the old wildcard will no longer be
+  allowed automatically.
+- A pattern with zero installed matches cannot be expanded.
+- In `suspend_kill_whitelist.txt`, `*` is not a wildcard (the runtime uses
+  exact/prefix matching), so the screen warns instead of expanding it.
 
 ## Using the app
 
@@ -98,14 +129,18 @@ move them inside the marker block once, or remove those lines first.
    - **Bg** — `reglink_background_app_whitelist.txt`
    - **Sleep** — `suspend_kill_whitelist.txt`
 3. Check the lists the app should be allowed in.
-   - Factory entries are checked and locked.
+   - Exact factory entries are locked unless **Advanced: edit exact factory
+     entries** is enabled.
+   - Wildcard-covered apps stay locked until their rule is expanded from
+     **Factory wildcard patterns**.
    - Changes are pending until you press **Next**.
 4. Press **Next**, review the pending changes, and press **Apply changes**.
 5. Reboot the head unit.
 
 The **Review / apply pending changes** entry lets you return to a pending change
 set. **Restore from backup** lists previous backup sets and restores all files
-from one set.
+from one set. **Factory wildcard patterns** is also available from the action
+bar inside **Select apps**.
 
 ## Diagnostics
 
@@ -118,8 +153,8 @@ from one set.
 - build/device properties, including `sys.autorun.limit`,
   `persist.sys.block_auto_start`, `persist.suspend.clean_tasks`, and DuraSpeed
   properties;
-- the three whitelist files, their size/readability, factory/managed entry
-  counts, and marker-block state.
+- the three whitelist files, their size/readability, exact/wildcard/managed
+  entry counts, blank-line warnings, and marker-block state.
 
 **Test /system write** is an explicit, separate action. It remounts `/system`
 read-write, creates and removes only `/system/etc/.reglink_write_test`, then
@@ -130,6 +165,10 @@ remounts `/system` read-only. It does not touch any whitelist.
 The app is deliberately conservative:
 
 - It only writes the three known whitelist paths, checked by canonical path.
+- Editing exact factory lines requires explicit advanced mode and a warning on
+  the apply screen.
+- Wildcard rules are never silently removed or narrowed. Expansion is an
+  explicit, confirmed action and only materialises currently installed apps.
 - It refuses unknown or malformed package entries.
 - It refuses blank lines, because an empty `suspend_kill_whitelist` entry would
   match every package through `startsWith("")`.
@@ -201,10 +240,12 @@ JDK 17:
 
 ```bash
 export JAVA_HOME=/path/to/jdk-17
-./gradlew assembleDebug
+./gradlew testDebugUnitTest assembleDebug
 ```
 
-The APK is written to:
+The unit tests cover exact factory removal, wildcard expansion, blank-line
+protection, suspend prefix behavior, and preservation of an existing managed
+block. The APK is written to:
 
 ```text
 app/build/outputs/apk/debug/app-debug.apk
@@ -225,6 +266,7 @@ app/src/main/
 │   ├── ApplyActivity.java
 │   ├── RestoreActivity.java
 │   ├── DiagnosticsActivity.java
+│   ├── FactoryPatternActivity.java
 │   ├── SleepConfiguratorApp.java
 │   └── utils/
 │       ├── WhitelistType.java

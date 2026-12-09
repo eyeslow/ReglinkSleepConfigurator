@@ -18,3 +18,5 @@
 local.properties
 
 /app/build/reports
+
+/app/build/test-results

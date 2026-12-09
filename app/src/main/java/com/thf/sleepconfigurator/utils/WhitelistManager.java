@@ -1,6 +1,8 @@
 package com.thf.sleepconfigurator.utils;
 
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 
 import com.thf.sleepconfigurator.SleepConfiguratorApp;
 
@@ -44,12 +46,19 @@ public final class WhitelistManager {
 
     private static final Map<WhitelistType, Map<String, Boolean>> pending =
             new EnumMap<WhitelistType, Map<String, Boolean>>(WhitelistType.class);
+    private static final Map<WhitelistType, Set<String>> pendingFactoryRemovals =
+            new EnumMap<WhitelistType, Set<String>>(WhitelistType.class);
+    private static final Map<WhitelistType, Set<String>> pendingPatternExpansions =
+            new EnumMap<WhitelistType, Set<String>>(WhitelistType.class);
+    private static boolean factoryEditingEnabled = false;
 
     private static Context context;
 
     static {
         for (WhitelistType type : WhitelistType.values()) {
             pending.put(type, new LinkedHashMap<String, Boolean>());
+            pendingFactoryRemovals.put(type, new LinkedHashSet<String>());
+            pendingPatternExpansions.put(type, new LinkedHashSet<String>());
         }
     }
 
@@ -118,9 +127,45 @@ public final class WhitelistManager {
         }
     }
 
+    /** One factory/default line outside the app-managed marker block. */
+    public static final class FactoryEntry {
+        public final int lineIndex;
+        public final String value;
+        public final boolean wildcard;
+
+        FactoryEntry(int lineIndex, String value, boolean wildcard) {
+            this.lineIndex = lineIndex;
+            this.value = value;
+            this.wildcard = wildcard;
+        }
+    }
+
+    /** A factory wildcard rule such as {@code com.tencent.*}. */
+    public static final class FactoryPattern {
+        public final WhitelistType type;
+        public final String pattern;
+        public final List<String> coveredPackages;
+        public final boolean pendingExpansion;
+        public final boolean suspendLiteralStar;
+
+        FactoryPattern(
+                WhitelistType type,
+                String pattern,
+                List<String> coveredPackages,
+                boolean pendingExpansion,
+                boolean suspendLiteralStar) {
+            this.type = type;
+            this.pattern = pattern;
+            this.coveredPackages = coveredPackages;
+            this.pendingExpansion = pendingExpansion;
+            this.suspendLiteralStar = suspendLiteralStar;
+        }
+    }
+
     public static final class Snapshot {
         public final List<String> rawLines;
         public final List<String> factoryEntries;
+        public final List<FactoryEntry> factoryLines;
         public final Set<String> managedEntries;
         public final String originalText;
         public final int markerStart;
@@ -129,12 +174,14 @@ public final class WhitelistManager {
         Snapshot(
                 List<String> rawLines,
                 List<String> factoryEntries,
+                List<FactoryEntry> factoryLines,
                 Set<String> managedEntries,
                 String originalText,
                 int markerStart,
                 int markerEnd) {
             this.rawLines = rawLines;
             this.factoryEntries = factoryEntries;
+            this.factoryLines = factoryLines;
             this.managedEntries = managedEntries;
             this.originalText = originalText;
             this.markerStart = markerStart;
@@ -183,6 +230,7 @@ public final class WhitelistManager {
         }
 
         List<String> factory = new ArrayList<String>();
+        List<FactoryEntry> factoryLines = new ArrayList<FactoryEntry>();
         Set<String> managed = new LinkedHashSet<String>();
 
         for (int i = 0; i < lines.size(); i++) {
@@ -194,40 +242,122 @@ public final class WhitelistManager {
                 }
             } else if (!value.isEmpty() && !value.startsWith("#")) {
                 factory.add(value);
+                factoryLines.add(new FactoryEntry(i, value, isWildcardEntry(type, value)));
             }
         }
 
-        return new Snapshot(lines, factory, managed, originalText, start, end);
+        return new Snapshot(lines, factory, factoryLines, managed, originalText, start, end);
+    }
+
+    public static void setFactoryEditingEnabled(boolean enabled) {
+        factoryEditingEnabled = enabled;
+    }
+
+    public static boolean isFactoryEditingEnabled() {
+        return factoryEditingEnabled;
+    }
+
+    private static boolean isWildcardEntry(WhitelistType type, String value) {
+        return (type == WhitelistType.AUTORUN || type == WhitelistType.BACKGROUND)
+                && value.indexOf('*') >= 0;
+    }
+
+    private static boolean matchesFactoryEntry(
+            WhitelistType type, String entry, String packageName) {
+        if (isWildcardEntry(type, entry)) {
+            return globMatch(entry, packageName);
+        }
+        if (type == WhitelistType.SUSPEND) {
+            // SuspendController uses exact or prefix matching (startsWith).
+            return packageName.equals(entry) || packageName.startsWith(entry);
+        }
+        return packageName.equals(entry);
+    }
+
+    /**
+     * True when the package exactly matches a factory line (not a wildcard
+     * rule). These are the entries that advanced mode can edit directly.
+     */
+    public static boolean isFactoryExactEntry(
+            WhitelistType type, String packageName, Snapshot snapshot) {
+        for (FactoryEntry entry : snapshot.factoryLines) {
+            if (!entry.wildcard && entry.value.equals(packageName)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when the package is covered by a factory wildcard/prefix rule that
+     * has not been expanded. Such packages stay locked until the rule itself is
+     * expanded or removed.
+     */
+    public static boolean isFactoryPatternCovered(
+            WhitelistType type, String packageName, Snapshot snapshot) {
+        Set<String> expansions = pendingPatternExpansions.get(type);
+        Set<String> removals = pendingFactoryRemovals.get(type);
+        for (FactoryEntry entry : snapshot.factoryLines) {
+            if (entry.wildcard) {
+                if (!expansions.contains(entry.value)
+                        && globMatch(entry.value, packageName)) {
+                    return true;
+                }
+            } else if (type == WhitelistType.SUSPEND
+                    && !entry.value.equals(packageName)
+                    && !removals.contains(entry.value)
+                    && packageName.startsWith(entry.value)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static boolean isFactoryAllowed(
             WhitelistType type, String packageName, Snapshot snapshot) {
-        for (String entry : snapshot.factoryEntries) {
-            if (type == WhitelistType.SUSPEND) {
-                // SuspendController uses exact or prefix matching (startsWith).
-                if (packageName.equals(entry) || packageName.startsWith(entry)) {
+        Set<String> expansions = pendingPatternExpansions.get(type);
+        Set<String> removals = pendingFactoryRemovals.get(type);
+        for (FactoryEntry entry : snapshot.factoryLines) {
+            if (entry.wildcard) {
+                if (!expansions.contains(entry.value)
+                        && globMatch(entry.value, packageName)) {
                     return true;
                 }
-            } else {
-                // The autorun framework uses '*' wildcard matching.
-                if (globMatch(entry, packageName)) {
-                    return true;
-                }
+            } else if (!removals.contains(entry.value)
+                    && matchesFactoryEntry(type, entry.value, packageName)) {
+                return true;
             }
         }
         // SuspendController has a hardcoded com.vst exemption.
         return type == WhitelistType.SUSPEND && packageName.startsWith("com.vst");
     }
 
+    private static boolean isCoveredByPendingExpansion(
+            WhitelistType type, String packageName) {
+        for (String pattern : pendingPatternExpansions.get(type)) {
+            if (globMatch(pattern, packageName)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static boolean isSelected(
             WhitelistType type, String packageName, Snapshot snapshot) {
-        if (isFactoryAllowed(type, packageName, snapshot)) {
-            return true;
-        }
         Map<String, Boolean> changes = pending.get(type);
         Boolean changed = changes.get(packageName);
         if (changed != null) {
             return changed;
+        }
+        if (pendingFactoryRemovals.get(type).contains(packageName)
+                && isFactoryExactEntry(type, packageName, snapshot)) {
+            return false;
+        }
+        if (isFactoryAllowed(type, packageName, snapshot)) {
+            return true;
+        }
+        if (isCoveredByPendingExpansion(type, packageName)) {
+            return true;
         }
         return snapshot.managedEntries.contains(packageName);
     }
@@ -235,14 +365,32 @@ public final class WhitelistManager {
     /**
      * Records a user toggle. Returns true when the UI should show a changed
      * marker (i.e. the app has a real pending change for this package).
+     *
+     * <p>Factory wildcard rules are never toggled per package here; they must
+     * be expanded explicitly through the factory-pattern screen. Exact factory
+     * lines are editable only when advanced factory editing is enabled.</p>
      */
     public static boolean setPending(
             WhitelistType type, String packageName, boolean selected, Snapshot snapshot) {
-        if (!isValidEntry(packageName) || isFactoryAllowed(type, packageName, snapshot)) {
+        if (!isValidEntry(packageName) || isFactoryPatternCovered(type, packageName, snapshot)) {
             return false;
         }
 
-        boolean current = snapshot.managedEntries.contains(packageName);
+        if (isFactoryExactEntry(type, packageName, snapshot)) {
+            if (!factoryEditingEnabled) {
+                return false;
+            }
+            Set<String> removals = pendingFactoryRemovals.get(type);
+            if (selected) {
+                removals.remove(packageName);
+            } else {
+                removals.add(packageName);
+            }
+            return removals.contains(packageName);
+        }
+
+        boolean current = snapshot.managedEntries.contains(packageName)
+                || isCoveredByPendingExpansion(type, packageName);
         Map<String, Boolean> changes = pending.get(type);
 
         if (selected == current) {
@@ -254,8 +402,20 @@ public final class WhitelistManager {
     }
 
     public static boolean hasPendingChanges() {
-        for (Map<String, Boolean> changes : pending.values()) {
-            if (!changes.isEmpty()) {
+        for (WhitelistType type : WhitelistType.values()) {
+            if (!pending.get(type).isEmpty()
+                    || !pendingFactoryRemovals.get(type).isEmpty()
+                    || !pendingPatternExpansions.get(type).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean hasFactoryChanges() {
+        for (WhitelistType type : WhitelistType.values()) {
+            if (!pendingFactoryRemovals.get(type).isEmpty()
+                    || !pendingPatternExpansions.get(type).isEmpty()) {
                 return true;
             }
         }
@@ -263,12 +423,112 @@ public final class WhitelistManager {
     }
 
     public static boolean hasPendingChange(WhitelistType type, String packageName) {
-        return pending.get(type).containsKey(packageName);
+        return pending.get(type).containsKey(packageName)
+                || pendingFactoryRemovals.get(type).contains(packageName);
+    }
+
+    public static boolean isPatternExpanded(WhitelistType type, String pattern) {
+        return pendingPatternExpansions.get(type).contains(pattern);
+    }
+
+    public static boolean setPatternExpanded(
+            WhitelistType type, String pattern, boolean expanded) {
+        if (type == WhitelistType.SUSPEND || pattern == null
+                || pattern.indexOf('*') < 0 || !isValidEntry(pattern)) {
+            return false;
+        }
+        List<String> covered = getInstalledPackagesMatching(type, pattern);
+        if (expanded && covered.isEmpty()) {
+            return false;
+        }
+        Set<String> expansions = pendingPatternExpansions.get(type);
+        if (expanded) {
+            expansions.add(pattern);
+        } else {
+            expansions.remove(pattern);
+        }
+        // A package inside an expanded pattern is now an explicit selection;
+        // drop stale per-package overrides when the pattern is toggled.
+        for (String packageName : covered) {
+            pending.get(type).remove(packageName);
+        }
+        return true;
+    }
+
+    public static int getFactoryPatternCount() {
+        int count = 0;
+        for (WhitelistType type : WhitelistType.values()) {
+            Snapshot snapshot;
+            try {
+                snapshot = readSnapshot(type);
+            } catch (IOException ex) {
+                continue;
+            }
+            for (FactoryEntry entry : snapshot.factoryLines) {
+                if (entry.wildcard
+                        || (type == WhitelistType.SUSPEND
+                        && entry.value.indexOf('*') >= 0)) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    public static List<FactoryPattern> getFactoryPatterns() {
+        List<FactoryPattern> result = new ArrayList<FactoryPattern>();
+        for (WhitelistType type : WhitelistType.values()) {
+            Snapshot snapshot;
+            try {
+                snapshot = readSnapshot(type);
+            } catch (IOException ex) {
+                continue;
+            }
+            for (FactoryEntry entry : snapshot.factoryLines) {
+                if (entry.wildcard) {
+                    List<String> covered = getInstalledPackagesMatching(type, entry.value);
+                    result.add(new FactoryPattern(type, entry.value, covered,
+                            isPatternExpanded(type, entry.value), false));
+                } else if (type == WhitelistType.SUSPEND
+                        && entry.value.indexOf('*') >= 0) {
+                    result.add(new FactoryPattern(type, entry.value,
+                            Collections.<String>emptyList(), false, true));
+                }
+            }
+        }
+        return result;
+    }
+
+    public static List<String> getInstalledPackagesMatching(
+            WhitelistType type, String pattern) {
+        List<String> result = new ArrayList<String>();
+        if (type == WhitelistType.SUSPEND || context == null) {
+            return result;
+        }
+        try {
+            PackageManager packageManager = context.getPackageManager();
+            List<ApplicationInfo> installed =
+                    packageManager.getInstalledApplications(0);
+            if (installed != null) {
+                for (ApplicationInfo info : installed) {
+                    if (info != null && info.packageName != null
+                            && globMatch(pattern, info.packageName)) {
+                        result.add(info.packageName);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // The UI reports zero coverage if package enumeration fails.
+        }
+        Collections.sort(result);
+        return result;
     }
 
     public static void clearPendingChanges() {
-        for (Map<String, Boolean> changes : pending.values()) {
-            changes.clear();
+        for (WhitelistType type : WhitelistType.values()) {
+            pending.get(type).clear();
+            pendingFactoryRemovals.get(type).clear();
+            pendingPatternExpansions.get(type).clear();
         }
     }
 
@@ -280,6 +540,16 @@ public final class WhitelistManager {
                 result.add(type.getTitle() + ": "
                         + (entry.getValue() ? "+ " : "- ")
                         + entry.getKey());
+            }
+            for (String removal : pendingFactoryRemovals.get(type)) {
+                result.add(type.getTitle() + ": remove factory " + removal
+                        + (type == WhitelistType.SUSPEND
+                        ? " (prefix match may affect subpackages)" : ""));
+            }
+            for (String pattern : pendingPatternExpansions.get(type)) {
+                int count = getInstalledPackagesMatching(type, pattern).size();
+                result.add(type.getTitle() + ": expand " + pattern
+                        + " (" + count + " installed apps)");
             }
         }
         return result;
@@ -296,12 +566,35 @@ public final class WhitelistManager {
 
         for (WhitelistType type : WhitelistType.values()) {
             Map<String, Boolean> changes = pending.get(type);
-            if (changes.isEmpty()) {
+            Set<String> removals = pendingFactoryRemovals.get(type);
+            Set<String> expansions = pendingPatternExpansions.get(type);
+            if (changes.isEmpty() && removals.isEmpty() && expansions.isEmpty()) {
                 continue;
             }
 
             Snapshot snapshot = readSnapshot(type);
-            String newText = buildContent(type, snapshot, changes);
+            for (String removal : removals) {
+                if (!isFactoryExactEntry(type, removal, snapshot)) {
+                    throw new IOException("Factory entry no longer exists: " + removal
+                            + ". Refresh the list and try again.");
+                }
+            }
+            Map<String, List<String>> expansionPackages =
+                    new LinkedHashMap<String, List<String>>();
+            for (String pattern : expansions) {
+                if (!hasFactoryPattern(snapshot, pattern)) {
+                    throw new IOException("Factory pattern no longer exists: " + pattern
+                            + ". Refresh the pattern list and try again.");
+                }
+                List<String> matching = getInstalledPackagesMatching(type, pattern);
+                if (matching.isEmpty()) {
+                    throw new IOException("Factory pattern " + pattern
+                            + " no longer matches an installed app. Refresh and try again.");
+                }
+                expansionPackages.put(pattern, matching);
+            }
+            String newText = buildContent(
+                    type, snapshot, changes, removals, expansions, expansionPackages);
             if (newText.equals(snapshot.originalText)) {
                 log.add(type.getTitle() + ": no file change needed");
                 continue;
@@ -498,9 +791,28 @@ public final class WhitelistManager {
         }
     }
 
-    private static String buildContent(
-            WhitelistType type, Snapshot snapshot, Map<String, Boolean> changes) {
+    // Package-private so the pure content-building logic can be unit tested.
+    static String buildContent(
+            WhitelistType type,
+            Snapshot snapshot,
+            Map<String, Boolean> changes,
+            Set<String> factoryRemovals,
+            Set<String> expandedPatterns,
+            Map<String, List<String>> expansionPackages) {
         Set<String> managed = new LinkedHashSet<String>(snapshot.managedEntries);
+
+        // Materialise expanded wildcard rules into explicit package entries.
+        for (String pattern : expandedPatterns) {
+            List<String> packages = expansionPackages.get(pattern);
+            if (packages == null) {
+                continue;
+            }
+            for (String packageName : packages) {
+                if (isValidEntry(packageName)) {
+                    managed.add(packageName);
+                }
+            }
+        }
 
         for (Map.Entry<String, Boolean> change : changes.entrySet()) {
             String packageName = change.getKey();
@@ -509,7 +821,8 @@ public final class WhitelistManager {
                     throw new IllegalArgumentException(
                             "Refusing to add unsafe package entry: " + packageName);
                 }
-                if (!isFactoryAllowed(type, packageName, snapshot)) {
+                if (!isCoveredByRemainingFactory(
+                        type, packageName, snapshot, factoryRemovals, expandedPatterns)) {
                     managed.add(packageName);
                 }
             } else {
@@ -517,36 +830,58 @@ public final class WhitelistManager {
             }
         }
 
-        // Never duplicate an entry that is already covered by the factory block.
-        List<String> duplicateFactoryEntries = new ArrayList<String>();
+        // Removing an exact factory line must also remove any duplicate managed
+        // entry for the same package.
+        for (String removal : factoryRemovals) {
+            managed.remove(removal);
+        }
+
+        // Never duplicate an entry that is still covered by a factory line.
+        Set<String> duplicateFactoryEntries = new LinkedHashSet<String>();
         for (String packageName : managed) {
-            if (isFactoryAllowed(type, packageName, snapshot)) {
+            if (isCoveredByRemainingFactory(
+                    type, packageName, snapshot, factoryRemovals, expandedPatterns)) {
                 duplicateFactoryEntries.add(packageName);
             }
         }
         managed.removeAll(duplicateFactoryEntries);
 
-        if (snapshot.markerStart < 0 && managed.isEmpty()) {
-            return snapshot.originalText;
+        Map<Integer, FactoryEntry> factoryByLine = new LinkedHashMap<Integer, FactoryEntry>();
+        for (FactoryEntry entry : snapshot.factoryLines) {
+            factoryByLine.put(entry.lineIndex, entry);
         }
 
         List<String> output = new ArrayList<String>();
-        if (snapshot.hasMarkerBlock()) {
-            addNonBlankLines(output, snapshot.rawLines, 0, snapshot.markerStart);
-            if (!managed.isEmpty()) {
-                output.add(START_MARKER);
-                output.addAll(managed);
-                output.add(END_MARKER);
+        for (int i = 0; i < snapshot.rawLines.size(); i++) {
+            if (snapshot.hasMarkerBlock()
+                    && i >= snapshot.markerStart && i <= snapshot.markerEnd) {
+                continue;
             }
-            addNonBlankLines(output, snapshot.rawLines,
-                    snapshot.markerEnd + 1, snapshot.rawLines.size());
-        } else {
-            addNonBlankLines(output, snapshot.rawLines, 0, snapshot.rawLines.size());
-            if (!managed.isEmpty()) {
-                output.add(START_MARKER);
-                output.addAll(managed);
-                output.add(END_MARKER);
+            String line = snapshot.rawLines.get(i);
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) {
+                continue;
             }
+            if (trimmed.startsWith("#")) {
+                output.add(line);
+                continue;
+            }
+            FactoryEntry entry = factoryByLine.get(i);
+            if (entry != null) {
+                if (entry.wildcard && expandedPatterns.contains(entry.value)) {
+                    continue;
+                }
+                if (!entry.wildcard && factoryRemovals.contains(entry.value)) {
+                    continue;
+                }
+            }
+            output.add(line);
+        }
+
+        if (!managed.isEmpty()) {
+            output.add(START_MARKER);
+            output.addAll(managed);
+            output.add(END_MARKER);
         }
 
         validateGeneratedContent(output);
@@ -554,6 +889,35 @@ public final class WhitelistManager {
             return "";
         }
         return joinLines(output) + "\n";
+    }
+
+    private static boolean hasFactoryPattern(Snapshot snapshot, String pattern) {
+        for (FactoryEntry entry : snapshot.factoryLines) {
+            if (entry.wildcard && entry.value.equals(pattern)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isCoveredByRemainingFactory(
+            WhitelistType type,
+            String packageName,
+            Snapshot snapshot,
+            Set<String> factoryRemovals,
+            Set<String> expandedPatterns) {
+        for (FactoryEntry entry : snapshot.factoryLines) {
+            if (entry.wildcard) {
+                if (!expandedPatterns.contains(entry.value)
+                        && globMatch(entry.value, packageName)) {
+                    return true;
+                }
+            } else if (!factoryRemovals.contains(entry.value)
+                    && matchesFactoryEntry(type, entry.value, packageName)) {
+                return true;
+            }
+        }
+        return type == WhitelistType.SUSPEND && packageName.startsWith("com.vst");
     }
 
     public static String readText(File file) throws IOException {
@@ -692,16 +1056,6 @@ public final class WhitelistManager {
             if (!isValidEntry(line)) {
                 throw new IllegalArgumentException(
                         "Refusing to write an unsafe whitelist entry: " + line);
-            }
-        }
-    }
-
-    private static void addNonBlankLines(
-            List<String> output, List<String> source, int from, int to) {
-        for (int i = from; i < to; i++) {
-            String line = source.get(i);
-            if (!line.trim().isEmpty()) {
-                output.add(line);
             }
         }
     }
