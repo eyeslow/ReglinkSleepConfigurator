@@ -75,7 +75,7 @@ public class MainActivity extends AppCompatActivity {
                         + "\n\nDevice: " + Build.DEVICE
                         + "\nBoard: " + Build.BOARD
                         + "\nAndroid: " + Build.VERSION.RELEASE
-                        + "\nShell mode: direct sh -c (no su)"
+                        + "\nShell: direct sh -c, then local ADB :5555 (no su)"
                         + "\nProcess UID: " + android.os.Process.myUid()
                         + "\n\nWhitelist directory: "
                         + (WhitelistManager.isDebug()
@@ -92,8 +92,8 @@ public class MainActivity extends AppCompatActivity {
 
             Preference diagnostics = findPreference("intentDiagnostics");
             if (diagnostics != null) {
-                diagnostics.setSummary("Commands run directly without su. "
-                        + "Open for UID/SELinux/mount/write test.");
+                diagnostics.setSummary("Check direct root, local ADB :5555, "
+                        + "UID/SELinux/mount and the /system write test.");
             }
         }
 

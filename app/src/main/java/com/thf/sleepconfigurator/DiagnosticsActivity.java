@@ -11,7 +11,9 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
+import com.thf.sleepconfigurator.utils.AdbShellClient;
 import com.thf.sleepconfigurator.utils.CustomArrayAdapter;
+import com.thf.sleepconfigurator.utils.RootShell;
 import com.thf.sleepconfigurator.utils.SimpleDialog;
 import com.thf.sleepconfigurator.utils.SystemFileWriter;
 import com.thf.sleepconfigurator.utils.WhitelistManager;
@@ -159,8 +161,9 @@ public class DiagnosticsActivity extends AppCompatActivity implements View.OnCli
     private List<String> collect() {
         List<String> out = new ArrayList<String>();
 
-        out.add("App UID: " + android.os.Process.myUid());
-        out.add("Shell mode: direct sh -c (no su)");
+        out.add("App UID: " + android.os.Process.myUid()
+                + " (direct root: " + RootShell.isDirectRoot() + ")");
+        out.add("Shell transport: direct sh -c, then local ADB :5555 (no su)");
         out.add("Build: " + android.os.Build.DISPLAY);
         out.add("Device: " + android.os.Build.DEVICE
                 + " / " + android.os.Build.BOARD
@@ -171,6 +174,18 @@ public class DiagnosticsActivity extends AppCompatActivity implements View.OnCli
 
         out.add("id: " + exec("id"));
         out.add("SELinux: " + exec("getenforce"));
+
+        try {
+            RootShell.Result adb = AdbShellClient.probe();
+            out.add("ADB: " + adb.getTransport());
+            for (String line : adb.getOutput().split("\\n")) {
+                if (!line.trim().isEmpty() && !"__OK__".equals(line.trim())) {
+                    out.add("  ADB: " + line.trim());
+                }
+            }
+        } catch (Exception ex) {
+            out.add("ADB: " + ex.getMessage());
+        }
 
         String mount = exec("mount");
         boolean foundSystem = false;

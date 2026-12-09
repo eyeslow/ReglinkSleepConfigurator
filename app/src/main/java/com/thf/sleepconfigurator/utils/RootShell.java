@@ -10,10 +10,10 @@ import java.nio.charset.StandardCharsets;
 /**
  * Runs the small privileged shell scripts used by the writer.
  *
- * <p>The app does not invoke {@code su}. On the target Reglink units a normal
- * app/terminal can execute these commands directly, so the script is always
- * passed to {@code sh -c}. If the process really lacks permission, the script
- * fails with a normal error and the UI reports it.</p>
+ * <p>The app does not invoke {@code su}. It tries the direct {@code sh -c}
+ * route first. If that process does not have write/remount permission, it uses
+ * the head unit's local ADB daemon on port 5555 (loopback or any local IPv4
+ * address), which is open by default on these Reglink units.</p>
  */
 public final class RootShell {
 
@@ -25,10 +25,16 @@ public final class RootShell {
     public static final class Result {
         private final int exitCode;
         private final String output;
+        private final String transport;
 
-        Result(int exitCode, String output) {
+        public Result(int exitCode, String output) {
+            this(exitCode, output, "unknown");
+        }
+
+        public Result(int exitCode, String output, String transport) {
             this.exitCode = exitCode;
             this.output = output == null ? "" : output;
+            this.transport = transport == null ? "unknown" : transport;
         }
 
         public int getExitCode() {
@@ -37,6 +43,10 @@ public final class RootShell {
 
         public String getOutput() {
             return output;
+        }
+
+        public String getTransport() {
+            return transport;
         }
 
         public boolean isSuccess() {
@@ -49,13 +59,52 @@ public final class RootShell {
     }
 
     /**
-     * Runs a complete shell script directly. No su/su-manager is used.
+     * Runs a complete shell script through the first transport that succeeds:
+     * direct {@code sh -c}, then local ADB on port 5555. No su is invoked.
      */
     public static Result runScript(String script) throws IOException, InterruptedException {
         if (script == null || script.trim().isEmpty()) {
             throw new IllegalArgumentException("script is empty");
         }
-        return runCommand(new String[]{"sh", "-c", script});
+
+        Result direct;
+        try {
+            direct = runCommand(new String[]{"sh", "-c", script});
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            direct = new Result(1, "direct sh interrupted: " + ex.getMessage(),
+                    "direct sh -c");
+        } catch (IOException ex) {
+            direct = new Result(1, "direct sh failed: " + ex.getMessage(),
+                    "direct sh -c");
+        }
+        if (direct.isSuccess()) {
+            return direct;
+        }
+
+        RootShell.Result adb = null;
+        IOException adbError = null;
+        try {
+            adb = AdbShellClient.runScript(script);
+        } catch (IOException ex) {
+            adbError = ex;
+        }
+        if (adb != null && adb.isSuccess()) {
+            return adb;
+        }
+
+        StringBuilder combined = new StringBuilder();
+        combined.append("Direct sh -c:\n");
+        combined.append(direct.getOutput().trim());
+        combined.append("\n\n");
+        if (adb != null) {
+            combined.append("Local ADB 5555:\n");
+            combined.append(adb.getOutput().trim());
+        } else {
+            combined.append("Local ADB 5555: ");
+            combined.append(adbError != null ? adbError.getMessage() : "not available");
+        }
+        return new Result(1, combined.toString(), "direct sh + local ADB");
     }
 
     private static Result runCommand(String[] command) throws IOException, InterruptedException {
@@ -75,7 +124,7 @@ public final class RootShell {
             reader.close();
 
             int exitCode = process.waitFor();
-            return new Result(exitCode, output.toString());
+            return new Result(exitCode, output.toString(), "direct sh -c");
         } finally {
             watchdog.interrupt();
             process.destroy();

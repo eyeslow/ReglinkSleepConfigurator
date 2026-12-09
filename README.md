@@ -13,11 +13,13 @@ The write flow follows the on-device `mount -o rw,remount /system` /
 
 > [!WARNING]
 > This app modifies files in `/system/etc` and therefore needs write/remount
-> permission for `/system`. On the target Reglink units this works from a normal
-> app/terminal without `su`. It creates a timestamped backup before every write,
-> remounts `/system` read-write only for the write, and remounts it read-only
-> afterwards. Use it only on a compatible Reglink head unit. A bad whitelist can
-> affect autostart/sleep behaviour; keep a backup and know how to restore it.
+> permission for `/system`. The app tries a direct `sh -c` first and then uses
+> the head unit's local ADB daemon on port 5555 (loopback or local IPv4) when the
+> app process itself cannot write. It does not invoke `su`. It creates a
+> timestamped backup before every write, remounts `/system` read-write only for
+> the write, and remounts it read-only afterwards. Use it only on a compatible
+> Reglink head unit. A bad whitelist can affect autostart/sleep behaviour; keep a
+> backup and know how to restore it.
 
 ## Reglink whitelists
 
@@ -60,9 +62,11 @@ guide:
 5. Read the files back and compare them with the intended content.
 6. If verification fails, roll back from the backup.
 
-This is a single direct shell operation. The app does **not** invoke `su`; it
-always runs the script with `sh -c`, matching the terminal workflow that works on
-the target Reglink firmware.
+This is one privileged shell operation. The app does **not** invoke `su`. It
+first runs the script with a normal `sh -c` from the app process. If that process
+cannot write/remount `/system`, it opens a local ADB shell on port 5555 and runs
+the same script there. ADB over Wi-Fi is enabled on these Reglink units at every
+boot, usually without an ADB key.
 
 ## Managed block
 
@@ -107,7 +111,9 @@ from one set.
 
 **Root / system diagnostics** shows:
 
-- app UID and shell mode (direct `sh -c`, no `su`);
+- app UID and whether the app process is direct root;
+- local ADB connectivity on port 5555 and the `id` / `getenforce` output from
+  the ADB shell;
 - `id`, `getenforce`, and the current `/system` mount flags;
 - build/device properties, including `sys.autorun.limit`,
   `persist.sys.block_auto_start`, `persist.suspend.clean_tasks`, and DuraSpeed
@@ -135,6 +141,10 @@ The app is deliberately conservative:
   backup on failure.
 - It remounts `/system` read-only on success and on script error paths, with a
   best-effort read-only remount if the privileged process is interrupted.
+- It only uses local ADB (`127.0.0.1` and local interface addresses) on port
+  5555, never a remote host.
+- It refuses ADB servers that require authentication; no ADB key is generated or
+  injected.
 - It never deletes APKs, never modifies other system files, and never runs
   `reboot` or destructive commands.
 
@@ -167,11 +177,18 @@ The app shows a debug-mode warning at startup.
 - A Reglink head unit with `/system/etc/reglink_autorun_whitelist.txt`,
   `/system/etc/reglink_background_app_whitelist.txt`, and
   `/system/etc/suspend_kill_whitelist.txt`.
-- Write/remount permission for `/system`; no `su` is invoked by the app.
+- Write/remount permission for `/system` through either direct app privileges or
+  the local ADB daemon on port 5555; no `su` is invoked by the app.
 - Storage read/write access for backup sets.
 
-If the shell cannot remount or write `/system`, the write test reports the exact
-failure. In that case use the gist's ADB route or the terminal workflow.
+The ADB path requires an **unprotected** local ADB daemon. If adbd sends an AUTH
+token, the app refuses the connection with a clear message; it does not implement
+RSA authentication or try to bypass it. An unauthenticated ADB port is also a
+security risk for the whole network; this app connects only to loopback and the
+device's own local IPv4 addresses.
+
+If neither transport can remount or write `/system`, the write test reports the
+exact failure.
 
 Depending on the firmware version, the framework autostart gate may also require
 `sys.autorun.limit=1` before `reglink_autorun_whitelist.txt` is enforced. This
@@ -214,6 +231,7 @@ app/src/main/
 │       ├── WhitelistManager.java
 │       ├── SystemFileWriter.java
 │       ├── RootShell.java
+│       ├── AdbShellClient.java
 │       ├── ActivityUtil.java
 │       ├── AppData.java
 │       ├── CustomArrayAdapter.java
