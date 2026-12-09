@@ -12,11 +12,12 @@ The write flow follows the on-device `mount -o rw,remount /system` /
 <https://gist.github.com/andrecuellar/3c39b4f1bdc03a5c4e97336217f13c38>
 
 > [!WARNING]
-> This app modifies files in `/system/etc` and therefore needs a root shell on
-> the head unit. It creates a timestamped backup before every write, remounts
-> `/system` read-write only for the write, and remounts it read-only afterwards.
-> Use it only on a compatible Reglink head unit. A bad whitelist can affect
-> autostart/sleep behaviour; keep a backup and know how to restore it.
+> This app modifies files in `/system/etc` and therefore needs write/remount
+> permission for `/system`. On the target Reglink units this works from a normal
+> app/terminal without `su`. It creates a timestamped backup before every write,
+> remounts `/system` read-write only for the write, and remounts it read-only
+> afterwards. Use it only on a compatible Reglink head unit. A bad whitelist can
+> affect autostart/sleep behaviour; keep a backup and know how to restore it.
 
 ## Reglink whitelists
 
@@ -59,9 +60,9 @@ guide:
 5. Read the files back and compare them with the intended content.
 6. If verification fails, roll back from the backup.
 
-This is a single root operation, not a "su manager". If the app process is
-already root it runs the script with `sh -c`; otherwise it asks the device's
-existing root shell for one script run.
+This is a single direct shell operation. The app does **not** invoke `su`; it
+always runs the script with `sh -c`, matching the terminal workflow that works on
+the target Reglink firmware.
 
 ## Managed block
 
@@ -106,9 +107,8 @@ from one set.
 
 **Root / system diagnostics** shows:
 
-- app UID and whether the app process is already root;
+- app UID and shell mode (direct `sh -c`, no `su`);
 - `id`, `getenforce`, and the current `/system` mount flags;
-- known `su` binary paths;
 - build/device properties, including `sys.autorun.limit`,
   `persist.sys.block_auto_start`, `persist.suspend.clean_tasks`, and DuraSpeed
   properties;
@@ -167,12 +167,11 @@ The app shows a debug-mode warning at startup.
 - A Reglink head unit with `/system/etc/reglink_autorun_whitelist.txt`,
   `/system/etc/reglink_background_app_whitelist.txt`, and
   `/system/etc/suspend_kill_whitelist.txt`.
-- Root access for the final remount/write step. The app does not bundle su.
+- Write/remount permission for `/system`; no `su` is invoked by the app.
 - Storage read/write access for backup sets.
 
-If the app process is not root and no `su` is available, the write step fails
-with a clear error. Use the gist's ADB route in that case, or install/root the
-unit as appropriate.
+If the shell cannot remount or write `/system`, the write test reports the exact
+failure. In that case use the gist's ADB route or the terminal workflow.
 
 Depending on the firmware version, the framework autostart gate may also require
 `sys.autorun.limit=1` before `reglink_autorun_whitelist.txt` is enforced. This

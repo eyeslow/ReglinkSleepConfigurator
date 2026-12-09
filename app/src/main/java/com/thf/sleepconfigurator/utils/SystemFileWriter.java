@@ -13,7 +13,7 @@ import com.thf.sleepconfigurator.utils.WhitelistType;
 /**
  * Writes the generated whitelist text to /system/etc.
  *
- * <p>All writes happen inside one root script:
+ * <p>All writes happen inside one direct shell script (no su):
  * remount /system read-write, write the existing inodes (cat &gt; file, which
  * preserves the SELinux label), restore ownership/mode, sync, and remount
  * read-only again. A write test is performed before touching any whitelist.</p>
@@ -125,7 +125,7 @@ public final class SystemFileWriter {
             if (!result.getOutput().contains("__ERROR__")) {
                 remountReadOnlyBestEffort();
             }
-            throw new IOException("Privileged write failed:\n" + result.getOutput().trim());
+            throw new IOException("Shell write failed:\n" + result.getOutput().trim());
         }
 
         for (File target : targetFiles) {
